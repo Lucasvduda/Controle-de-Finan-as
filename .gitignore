@@ -26,3 +26,14 @@ src/main/resources/application.properties
 # Logs
 *.log
 logs/
+
+# Segredos (application.properties fica só na máquina)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*credentials*
+*CREDENCIAIS*

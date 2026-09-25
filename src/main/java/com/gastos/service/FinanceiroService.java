@@ -28,6 +28,10 @@ public class FinanceiroService {
     /** Taxa de rendimento mensal padrão (0,9% = 0.009). Usada quando não há taxa por investimento */
     private static final BigDecimal TAXA_RENDIMENTO = new BigDecimal("0.009");
 
+    private static BigDecimal nvl(BigDecimal v) {
+        return v != null ? v : BigDecimal.ZERO;
+    }
+
     public FinanceiroService(GastoRepository gastoRepository,
                              InvestimentoRepository investimentoRepository,
                              ContaPagarRepository contaPagarRepository,
@@ -48,12 +52,12 @@ public class FinanceiroService {
         DashboardResumo resumo = new DashboardResumo();
         ConfiguracaoFinanceira config = getConfig();
 
-        BigDecimal salario = config.getSalario();
-        BigDecimal totalInvestimentos = investimentoRepository.somarTotal();
+        BigDecimal salario = nvl(config.getSalario());
+        BigDecimal totalInvestimentos = nvl(investimentoRepository.somarTotal());
         BigDecimal rendimentoMensal = totalInvestimentos.multiply(TAXA_RENDIMENTO)
                 .setScale(2, RoundingMode.HALF_UP);  // Arredonda para 2 casas decimais
-        BigDecimal totalFixos = gastoRepository.somarPorTipo(TipoGasto.FIXO);
-        BigDecimal totalVariaveis = gastoRepository.somarPorTipo(TipoGasto.VARIAVEL);
+        BigDecimal totalFixos = nvl(gastoRepository.somarPorTipo(TipoGasto.FIXO));
+        BigDecimal totalVariaveis = nvl(gastoRepository.somarPorTipo(TipoGasto.VARIAVEL));
         BigDecimal totalGastos = totalFixos.add(totalVariaveis);
         BigDecimal saldoMensal = salario.add(rendimentoMensal).subtract(totalGastos);
 
@@ -81,8 +85,9 @@ public class FinanceiroService {
         Map<String, BigDecimal> gastosPorCat = new LinkedHashMap<>();
         for (Object[] row : gastoRepository.somarPorCategoria()) {
             CategoriaGasto cat = (CategoriaGasto) row[0];
-            BigDecimal val = (BigDecimal) row[1];
-            gastosPorCat.put(cat.getDescricao(), val);
+            BigDecimal val = row[1] != null ? (BigDecimal) row[1] : BigDecimal.ZERO;
+            String nomeCat = (cat != null && cat.getDescricao() != null) ? cat.getDescricao() : "Outros";
+            gastosPorCat.put(nomeCat, val);
         }
         resumo.setGastosPorCategoria(gastosPorCat);
 
@@ -92,11 +97,12 @@ public class FinanceiroService {
                 .findByPagaFalseOrderByDataVencimentoAsc()
                 .stream()
                 .limit(10)
+                .filter(c -> c.getDataVencimento() != null)
                 .map(c -> {
                     DashboardResumo.ContaAlerta a = new DashboardResumo.ContaAlerta();
                     a.setId(c.getId());
-                    a.setDescricao(c.getDescricao());
-                    a.setValor(c.getValor());
+                    a.setDescricao(c.getDescricao() != null ? c.getDescricao() : "");
+                    a.setValor(c.getValor() != null ? c.getValor() : BigDecimal.ZERO);
                     a.setDataVencimento(c.getDataVencimento().format(fmt));
                     if (c.getDataVencimento().isBefore(hoje)) {
                         a.setStatus("ATRASADA");
@@ -123,10 +129,10 @@ public class FinanceiroService {
         ConfiguracaoFinanceira config = getConfig();
         ProjecaoFinanceira projecao = new ProjecaoFinanceira();
 
-        BigDecimal salario = config.getSalario();
-        BigDecimal totalInvestimentos = investimentoRepository.somarTotal();
-        BigDecimal totalFixos = gastoRepository.somarPorTipo(TipoGasto.FIXO);
-        BigDecimal totalVariaveis = gastoRepository.somarPorTipo(TipoGasto.VARIAVEL);
+        BigDecimal salario = nvl(config.getSalario());
+        BigDecimal totalInvestimentos = nvl(investimentoRepository.somarTotal());
+        BigDecimal totalFixos = nvl(gastoRepository.somarPorTipo(TipoGasto.FIXO));
+        BigDecimal totalVariaveis = nvl(gastoRepository.somarPorTipo(TipoGasto.VARIAVEL));
         BigDecimal totalGastos = totalFixos.add(totalVariaveis);
         BigDecimal rendimentoMensal = totalInvestimentos.multiply(TAXA_RENDIMENTO)
                 .setScale(2, RoundingMode.HALF_UP);
@@ -201,20 +207,23 @@ public class FinanceiroService {
      * Se o saldo mensal já for positivo, retorna "Sustentável - Patrimônio crescendo!".
      */
     private String calcularTempoRestante(BigDecimal salario, BigDecimal investimentos, BigDecimal totalGastos) {
-        BigDecimal rendimentoMensal = investimentos.multiply(TAXA_RENDIMENTO)
+        BigDecimal s = nvl(salario);
+        BigDecimal inv = nvl(investimentos);
+        BigDecimal gastos = nvl(totalGastos);
+        BigDecimal rendimentoMensal = inv.multiply(TAXA_RENDIMENTO)
                 .setScale(2, RoundingMode.HALF_UP);
-        BigDecimal saldoMensal = salario.add(rendimentoMensal).subtract(totalGastos);
+        BigDecimal saldoMensal = s.add(rendimentoMensal).subtract(gastos);
 
         if (saldoMensal.compareTo(BigDecimal.ZERO) >= 0) {
             return "Sustentável - Patrimônio crescendo!";
         }
 
-        BigDecimal saldo = investimentos;
+        BigDecimal saldo = inv;
         int meses = 0;
 
         while (saldo.compareTo(BigDecimal.ZERO) > 0 && meses < 1200) {
             BigDecimal rend = saldo.multiply(TAXA_RENDIMENTO).setScale(2, RoundingMode.HALF_UP);
-            saldo = saldo.add(rend).add(salario).subtract(totalGastos);
+            saldo = saldo.add(rend).add(s).subtract(gastos);
             meses++;
         }
 
